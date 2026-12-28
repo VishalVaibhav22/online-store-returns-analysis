@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "returns_spike_tracker"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "0de51689-db4b-4d96-aba9-75b7ce8aaa63"
+  }
+}

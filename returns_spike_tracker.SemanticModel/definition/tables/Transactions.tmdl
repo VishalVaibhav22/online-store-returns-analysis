@@ -1,0 +1,80 @@
+/// One row per invoice line from both yearly sheets (overlap removed), with its line class.
+/// Measures count only 'Merchandise sale' and 'Merchandise cancellation' lines.
+table Transactions
+	lineageTag: 28ffb6ab-46bf-5464-a1f6-f01e6bb7c90b
+
+	column Invoice
+		dataType: string
+		lineageTag: 8080c1c9-2271-40b5-a18f-b09b25f9e824
+		summarizeBy: none
+		sourceColumn: Invoice
+
+	column StockCode
+		dataType: string
+		lineageTag: d911bc1f-eff0-49c9-a83a-c3ce7244267d
+		summarizeBy: none
+		sourceColumn: StockCode
+
+	column Quantity
+		dataType: int64
+		formatString: #,0
+		lineageTag: 70a2cef2-4ec2-4926-a80e-3ab5375408ce
+		summarizeBy: none
+		sourceColumn: Quantity
+
+	column Price
+		dataType: double
+		formatString: £#,0.00
+		lineageTag: 9ce213a1-16ba-4917-baa8-13127eefee7c
+		summarizeBy: none
+		sourceColumn: Price
+
+	column InvoiceDay
+		dataType: dateTime
+		formatString: dd mmm yyyy
+		lineageTag: e39b3cc9-34fe-4174-b2a2-e386452f6433
+		summarizeBy: none
+		sourceColumn: InvoiceDay
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	/// Blank when the source has no Customer ID (kept for overall figures).
+	column CustomerID
+		dataType: int64
+		formatString: 0
+		lineageTag: 1a66ede8-a059-4592-9ab1-923165769931
+		summarizeBy: none
+		sourceColumn: CustomerID
+
+	column Country
+		dataType: string
+		lineageTag: a79fc064-8707-4b4a-8698-0b78f67b79e0
+		summarizeBy: none
+		sourceColumn: Country
+
+	/// Merchandise sale, Merchandise cancellation, Non-merchandise or Excluded / anomalous.
+	column LineClass
+		dataType: string
+		lineageTag: 746e377c-fa9e-4720-893f-1bad0d9aa780
+		summarizeBy: none
+		sourceColumn: LineClass
+
+	/// Why a line is non-merchandise or excluded. Empty for merchandise lines.
+	column ClassReason
+		dataType: string
+		lineageTag: 1fca2046-4833-4b8e-b445-30512db04038
+		summarizeBy: none
+		sourceColumn: ClassReason
+
+	partition Transactions = m
+		mode: import
+		source =
+				let
+				    Source = RetailLines,
+				    Selected = Table.SelectColumns(Source, {"Invoice", "StockCode", "Quantity", "Price",
+				        "InvoiceDay", "CustomerID", "Country", "LineClass", "ClassReason"})
+				in
+				    Selected
+
+	annotation PBI_ResultType = Table
+

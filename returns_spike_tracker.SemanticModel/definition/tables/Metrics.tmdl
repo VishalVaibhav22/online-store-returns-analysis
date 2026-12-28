@@ -1,0 +1,242 @@
+/// Home of all report measures. "Cancellation" means a merchandise line on an invoice
+/// prefixed C: a proxy for return-related activity, not a verified physical return.
+table Metrics
+	lineageTag: 2e3a6128-a48e-5f28-9fbb-f59f1a8768a5
+
+	/// Merchandise sales lines (non-cancellation invoices, quantity > 0, price > 0).
+	measure 'Sales Lines' = CALCULATE ( COUNTROWS ( Transactions ), KEEPFILTERS ( Transactions[LineClass] = "Merchandise sale" ) )
+		formatString: #,0
+		displayFolder: 1 Volume
+		lineageTag: 6f13c151-e449-4fa2-9f9d-d14a4d3e4ddb
+
+	/// Merchandise lines on cancellation invoices (invoice number starts with C).
+	measure 'Cancellation Lines' = CALCULATE ( COUNTROWS ( Transactions ), KEEPFILTERS ( Transactions[LineClass] = "Merchandise cancellation" ) )
+		formatString: #,0
+		displayFolder: 1 Volume
+		lineageTag: 5fba23b6-db27-4b7d-a9b8-0ed800ee8c89
+
+	measure 'Unique Sales Invoices' = CALCULATE ( DISTINCTCOUNT ( Transactions[Invoice] ), KEEPFILTERS ( Transactions[LineClass] = "Merchandise sale" ) )
+		formatString: #,0
+		displayFolder: 1 Volume
+		lineageTag: 88b20c17-b3f4-4f23-8e58-90c1309a4b02
+
+	measure 'Unique Cancellation Invoices' = CALCULATE ( DISTINCTCOUNT ( Transactions[Invoice] ), KEEPFILTERS ( Transactions[LineClass] = "Merchandise cancellation" ) )
+		formatString: #,0
+		displayFolder: 1 Volume
+		lineageTag: c2f0e901-a8fa-4fc0-9113-71ea6c48fd27
+
+	measure 'Sales Units' = CALCULATE ( SUM ( Transactions[Quantity] ), KEEPFILTERS ( Transactions[LineClass] = "Merchandise sale" ) )
+		formatString: #,0
+		displayFolder: 1 Volume
+		lineageTag: 725e4c19-56d2-4145-bdba-5e01e1ca62f4
+
+	/// Units on cancellation lines, shown as a positive number.
+	measure 'Cancellation Units' = CALCULATE ( - SUM ( Transactions[Quantity] ), KEEPFILTERS ( Transactions[LineClass] = "Merchandise cancellation" ) )
+		formatString: #,0
+		displayFolder: 1 Volume
+		lineageTag: e4d6ec22-6477-4b7e-8e58-ea0598937666
+
+	/// Units x unit price on cancellation lines, in GBP, shown as a positive number.
+	measure 'Cancellation Value' = CALCULATE ( SUMX ( Transactions, - Transactions[Quantity] * Transactions[Price] ), KEEPFILTERS ( Transactions[LineClass] = "Merchandise cancellation" ) )
+		formatString: £#,0
+		displayFolder: 1 Volume
+		lineageTag: c14c4ff1-5902-40c7-994f-559c0deca73d
+
+	measure 'Cancellation Lines Without Customer ID' = CALCULATE ( [Cancellation Lines], KEEPFILTERS ( ISBLANK ( Transactions[CustomerID] ) ) )
+		formatString: #,0
+		displayFolder: 1 Volume
+		lineageTag: 7c7fd59c-3971-4c19-b4da-56b0445bc906
+
+	/// Cancellation lines / sales lines in the same filter context. An activity ratio, not an order-level return rate.
+	measure 'Cancellation-to-Sales Line Ratio' = DIVIDE ( [Cancellation Lines], [Sales Lines] )
+		formatString: 0.00%
+		displayFolder: 2 Ratios
+		lineageTag: 980cfe3f-b1bc-46ed-ab2a-602f3acb74c1
+
+	/// Ratio across all products in the current date and country context.
+	measure 'Benchmark Ratio' = CALCULATE ( [Cancellation-to-Sales Line Ratio], REMOVEFILTERS ( Products ) )
+		formatString: 0.00%
+		isHidden
+		displayFolder: 2 Ratios
+		lineageTag: 4e3ee91d-a764-408f-a900-5ef209c34516
+
+	measure 'Expected Cancellation Lines' = [Sales Lines] * [Benchmark Ratio]
+		formatString: #,0.0
+		displayFolder: 2 Ratios
+		lineageTag: 7d77562c-54e5-4a2e-9754-be28cd45cf3d
+
+	/// Actual minus expected cancellation lines, where expected = sales lines x the all-product ratio.
+	measure 'Excess Cancellation Lines' = [Cancellation Lines] - [Expected Cancellation Lines]
+		formatString: #,0.0
+		displayFolder: 2 Ratios
+		lineageTag: 950bc8de-07ba-4c85-ad37-61468af3ae7c
+
+	/// Share of all cancellation lines (product filters removed).
+	measure 'Cancellation Share' = DIVIDE ( [Cancellation Lines], CALCULATE ( [Cancellation Lines], REMOVEFILTERS ( Products ) ) )
+		formatString: 0.00%
+		displayFolder: 2 Ratios
+		lineageTag: 7c3f6274-cc7b-4cc0-8bac-73a2beb71437
+
+	/// Days whose ratio exceeded baseline + 2 SD with at least 10 cancellation lines. Responds to date filters only.
+	measure 'Flagged Spike Days' = CALCULATE ( COUNTROWS ( 'Daily Spikes' ), KEEPFILTERS ( 'Daily Spikes'[Is Spike] = TRUE () ) ) + 0
+		formatString: #,0
+		displayFolder: 3 Spike detection
+		lineageTag: 90c04978-4ff5-43ce-8c0f-9454fb07b5ab
+
+	measure 'Daily Ratio' = AVERAGE ( 'Daily Spikes'[Day Ratio] )
+		formatString: 0.0%
+		displayFolder: 3 Spike detection
+		lineageTag: cd4f50b0-b9fd-4edf-ab24-00f66f117f7e
+
+	measure '28-Day Baseline' = AVERAGE ( 'Daily Spikes'[Baseline] )
+		formatString: 0.0%
+		displayFolder: 3 Spike detection
+		lineageTag: 73e51185-3565-44fb-9e5c-606cb118ba7d
+
+	measure 'Spike Threshold' = AVERAGE ( 'Daily Spikes'[Threshold] )
+		formatString: 0.0%
+		displayFolder: 3 Spike detection
+		lineageTag: 304a86b1-56e1-4071-a3fc-255a2592f2cf
+
+	/// The daily ratio on flagged spike days only (blank on other days).
+	measure 'Spike Day Ratio' = CALCULATE ( AVERAGE ( 'Daily Spikes'[Day Ratio] ), KEEPFILTERS ( 'Daily Spikes'[Is Spike] = TRUE () ) )
+		formatString: 0.0%
+		displayFolder: 3 Spike detection
+		lineageTag: 8b89c4a9-db30-4c30-8852-16be290f0574
+
+	measure 'Spike Rank' = CALCULATE ( MIN ( 'Daily Spikes'[Spike Rank] ), KEEPFILTERS ( 'Daily Spikes'[Is Spike] = TRUE () ) )
+		formatString: 0
+		displayFolder: 4 Spike investigation
+		lineageTag: bdff33fe-79bb-4914-ae8d-44e38d241c91
+
+	measure 'Spike Ratio' = CALCULATE ( MAX ( 'Daily Spikes'[Day Ratio] ), KEEPFILTERS ( 'Daily Spikes'[Is Spike] = TRUE () ) )
+		formatString: 0.0%
+		displayFolder: 4 Spike investigation
+		lineageTag: 3a07248e-57bf-4549-8685-b2bc6c9517b4
+
+	measure 'Spike Baseline' = CALCULATE ( MAX ( 'Daily Spikes'[Baseline] ), KEEPFILTERS ( 'Daily Spikes'[Is Spike] = TRUE () ) )
+		formatString: 0.0%
+		displayFolder: 4 Spike investigation
+		lineageTag: c120ac44-f31e-40c0-bcaf-204c03f83067
+
+	measure 'Spike Threshold Level' = CALCULATE ( MAX ( 'Daily Spikes'[Threshold] ), KEEPFILTERS ( 'Daily Spikes'[Is Spike] = TRUE () ) )
+		formatString: 0.0%
+		displayFolder: 4 Spike investigation
+		lineageTag: f0d52d9f-da08-4324-a268-b77279dda1ab
+
+	measure 'Spike Cancellation Lines' = CALCULATE ( SUM ( 'Daily Spikes'[Day Cancellation Lines] ), KEEPFILTERS ( 'Daily Spikes'[Is Spike] = TRUE () ) )
+		formatString: #,0
+		displayFolder: 4 Spike investigation
+		lineageTag: c64178e1-5037-430c-998d-f9571f36472b
+
+	measure 'Spike Excess Lines' = CALCULATE ( SUM ( 'Daily Spikes'[Excess Lines vs Baseline] ), KEEPFILTERS ( 'Daily Spikes'[Is Spike] = TRUE () ) )
+		formatString: #,0
+		displayFolder: 4 Spike investigation
+		lineageTag: b0d42bbd-1643-44e2-8d8b-0af789c3dd12
+
+	/// Product with the most cancellation lines on a spike day (company-wide; ties broken by value).
+	measure 'Top Contributing Product' =
+			IF (
+			    HASONEVALUE ( 'Date'[Date] ) && NOT ISBLANK ( [Spike Ratio] ),
+			    VAR _Products =
+			        CALCULATETABLE (
+			            ADDCOLUMNS (
+			                VALUES ( Products[Product] ),
+			                "@Lines", [Cancellation Lines],
+			                "@Value", [Cancellation Value]
+			            ),
+			            REMOVEFILTERS ( Products ),
+			            REMOVEFILTERS ( Transactions[Country] )
+			        )
+			    VAR _Top = TOPN ( 1, FILTER ( _Products, [@Lines] > 0 ), [@Lines], DESC, [@Value], DESC )
+			    VAR _DayLines = CALCULATE ( [Cancellation Lines], REMOVEFILTERS ( Products ), REMOVEFILTERS ( Transactions[Country] ) )
+			    RETURN
+			        MAXX ( _Top, Products[Product] ) & "  ("
+			            & FORMAT ( MAXX ( _Top, [@Lines] ), "0" ) & " of " & FORMAT ( _DayLines, "0" ) & ")"
+			)
+		displayFolder: 4 Spike investigation
+		lineageTag: 03aa1f1f-c1f6-437f-a2dc-5175d80596bf
+
+	/// Country with the most cancellation lines on a spike day and its share of that day's lines.
+	measure 'Dominant Country' =
+			IF (
+			    HASONEVALUE ( 'Date'[Date] ) && NOT ISBLANK ( [Spike Ratio] ),
+			    VAR _Countries =
+			        CALCULATETABLE (
+			            ADDCOLUMNS ( VALUES ( Transactions[Country] ), "@Lines", [Cancellation Lines] ),
+			            REMOVEFILTERS ( Products ),
+			            REMOVEFILTERS ( Transactions[Country] )
+			        )
+			    VAR _Top = TOPN ( 1, FILTER ( _Countries, [@Lines] > 0 ), [@Lines], DESC, Transactions[Country], ASC )
+			    VAR _DayLines = SUMX ( _Countries, [@Lines] )
+			    RETURN
+			        MAXX ( _Top, Transactions[Country] ) & "  ("
+			            & FORMAT ( DIVIDE ( MAXX ( _Top, [@Lines] ), _DayLines ), "0%" ) & ")"
+			)
+		displayFolder: 4 Spike investigation
+		lineageTag: d52f2ad7-11e9-4b91-9f53-39ffddc46107
+
+	/// All-period excess cancellation lines for the 10 top-ranked products (fixed ranking, >= 100 sales lines).
+	measure 'Top 10 Excess Cancellation Lines' =
+			VAR _Rank = SELECTEDVALUE ( Products[Excess Rank] )
+			RETURN IF ( NOT ISBLANK ( _Rank ) && _Rank <= 10, SUM ( Products[All-Period Excess Cancellation Lines] ) )
+		formatString: #,0
+		displayFolder: 5 Products
+		lineageTag: 7a0c314d-a5d2-45ec-9f98-a43fb714c338
+
+	measure 'Top 10 Cancellation Share' =
+			VAR _Rank = SELECTEDVALUE ( Products[Excess Rank] )
+			RETURN IF ( NOT ISBLANK ( _Rank ) && _Rank <= 10, SUM ( Products[All-Period Cancellation Share] ) )
+		formatString: 0.0%
+		displayFolder: 5 Products
+		lineageTag: 014210a0-3991-486e-af38-71cab322f9c1
+
+	measure 'Top 10 Cancellation Lines' =
+			VAR _Rank = SELECTEDVALUE ( Products[Excess Rank] )
+			RETURN IF ( NOT ISBLANK ( _Rank ) && _Rank <= 10, SUM ( Products[All-Period Cancellation Lines] ) )
+		formatString: #,0
+		displayFolder: 5 Products
+		lineageTag: 827767d7-24ed-40e4-b461-79f7693c24ca
+
+	measure 'Top 10 Line Ratio' =
+			VAR _Rank = SELECTEDVALUE ( Products[Excess Rank] )
+			RETURN
+			    IF ( NOT ISBLANK ( _Rank ) && _Rank <= 10,
+			        DIVIDE ( SUM ( Products[All-Period Cancellation Lines] ), SUM ( Products[All-Period Sales Lines] ) ) )
+		formatString: 0.0%
+		displayFolder: 5 Products
+		lineageTag: 66a9823a-8279-45f1-a40c-7282e6781ac2
+
+	measure 'Country Share of Cancellation Lines' = DIVIDE ( [Cancellation Lines], CALCULATE ( [Cancellation Lines], REMOVEFILTERS ( Transactions[Country] ) ) )
+		formatString: 0.0%
+		displayFolder: 6 Countries
+		lineageTag: b96d9dd2-48e6-4665-a455-001348cee29b
+
+	measure 'Country Share of Sales Lines' = DIVIDE ( [Sales Lines], CALCULATE ( [Sales Lines], REMOVEFILTERS ( Transactions[Country] ) ) )
+		formatString: 0.0%
+		displayFolder: 6 Countries
+		lineageTag: b6a7941a-aaec-4d48-a73c-ac9858ae233d
+
+	/// Share of cancellation lines / share of sales lines. Above 1 = over-represented in cancellations.
+	measure 'Representation Index' = DIVIDE ( [Country Share of Cancellation Lines], [Country Share of Sales Lines] )
+		formatString: 0.00
+		displayFolder: 6 Countries
+		lineageTag: 754bd2b7-b186-4f10-b92d-27acb3a0b27f
+
+	column Placeholder
+		dataType: string
+		isHidden
+		lineageTag: 33001f9d-998a-4ac0-84f5-8ff812c51677
+		summarizeBy: none
+		sourceColumn: Placeholder
+
+	partition Metrics = m
+		mode: import
+		source =
+				let
+				    Source = #table(type table [Placeholder = nullable text], {})
+				in
+				    Source
+
+	annotation PBI_ResultType = Table
+

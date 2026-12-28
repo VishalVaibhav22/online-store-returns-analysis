@@ -1,0 +1,12 @@
+relationship 5c0b1f6e-3a51-4d2b-9a57-0e8f8d3b1a01
+	fromColumn: Transactions.InvoiceDay
+	toColumn: Date.Date
+
+relationship 5c0b1f6e-3a51-4d2b-9a57-0e8f8d3b1a02
+	fromColumn: Transactions.StockCode
+	toColumn: Products.StockCode
+
+relationship 5c0b1f6e-3a51-4d2b-9a57-0e8f8d3b1a03
+	fromColumn: 'Daily Spikes'.Date
+	toColumn: Date.Date
+

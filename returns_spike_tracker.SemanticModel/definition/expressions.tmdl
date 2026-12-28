@@ -1,0 +1,131 @@
+/// Folder that contains online_retail_II.xlsx. Must end with a backslash.
+/// Change it in Power BI Desktop: Transform data > Edit parameters.
+expression ProjectFolder = "C:\path\to\project\" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+	lineageTag: a074caf1-8cda-48ec-bf51-4cebaa7e005d
+	queryGroup: Parameters
+
+	annotation PBI_ResultType = Text
+
+/// Original import of the "Year 2009-2010" sheet, as created in Power BI Desktop.
+/// Kept unchanged except that the file path now comes from ProjectFolder (same file).
+/// Staging query: not loaded to the model; RetailLines builds on it.
+expression 'Year 2009-2010' =
+		let
+		    Source = Excel.Workbook(File.Contents(ProjectFolder & "online_retail_II.xlsx"), null, true),
+		    #"Year 2009-2010_Sheet" = Source{[Item="Year 2009-2010",Kind="Sheet"]}[Data],
+		    #"Promoted Headers" = Table.PromoteHeaders(#"Year 2009-2010_Sheet", [PromoteAllScalars=true]),
+		    #"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers",{{"Invoice", type any}, {"StockCode", type any}, {"Description", type text}, {"Quantity", Int64.Type}, {"InvoiceDate", type datetime}, {"Price", type number}, {"Customer ID", Int64.Type}, {"Country", type text}})
+		in
+		    #"Changed Type"
+	lineageTag: 6c8cf04e-508e-4208-86ac-bf3a4f106a8a
+	queryGroup: 'Source (original import)'
+
+	annotation PBI_ResultType = Table
+
+/// Original import of the "Year 2010-2011" sheet, as created in Power BI Desktop.
+/// Kept unchanged except that the file path now comes from ProjectFolder (same file).
+/// Staging query: not loaded to the model; RetailLines builds on it.
+expression 'Year 2010-2011' =
+		let
+		    Source = Excel.Workbook(File.Contents(ProjectFolder & "online_retail_II.xlsx"), null, true),
+		    #"Year 2010-2011_Sheet" = Source{[Item="Year 2010-2011",Kind="Sheet"]}[Data],
+		    #"Promoted Headers" = Table.PromoteHeaders(#"Year 2010-2011_Sheet", [PromoteAllScalars=true]),
+		    #"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers",{{"Invoice", type any}, {"StockCode", type any}, {"Description", type text}, {"Quantity", Int64.Type}, {"InvoiceDate", type datetime}, {"Price", type number}, {"Customer ID", Int64.Type}, {"Country", type text}})
+		in
+		    #"Changed Type"
+	lineageTag: 6e120810-6768-478c-85ac-e7de4b51fb99
+	queryGroup: 'Source (original import)'
+
+	annotation PBI_ResultType = Table
+
+/// Both yearly sheets of the original UCI workbook, de-duplicated and classified.
+/// Same rules as src/clean_data.py and sql/02_data_cleaning.sql (docs/methodology.md).
+/// Not loaded itself: the Transactions and Products tables are built from it.
+expression RetailLines =
+		let
+		    // Builds on the two original sheet queries (see above).
+		    Columns = {"Invoice", "StockCode", "Description", "Quantity", "InvoiceDate", "Price", "Customer ID", "Country"},
+		    Sheet2009 = Table.AddColumn(Table.SelectColumns(#"Year 2009-2010", Columns),
+		        "SourceSheet", each "Year 2009-2010", type text),
+		    // The 2010-2011 sheet repeats 1-9 Dec 2010, which is already in the
+		    // 2009-2010 sheet (22,523 identical rows, proven in Python and SQL).
+		    // Keep only the first copy.
+		    Sheet2010 = Table.SelectRows(
+		        Table.AddColumn(Table.SelectColumns(#"Year 2010-2011", Columns),
+		            "SourceSheet", each "Year 2010-2011", type text),
+		        each [InvoiceDate] >= #datetime(2010, 12, 10, 0, 0, 0)),
+		    Combined = Table.Combine({Sheet2009, Sheet2010}),
+		    // Invoice and StockCode mix numbers and text in the workbook: read as text.
+		    // Stock codes are upper-cased: 85034A and 85034a are the same product.
+		    Typed = Table.TransformColumns(Combined, {
+		        {"Invoice", each Text.Trim(Text.From(_)), type text},
+		        {"StockCode", each Text.Upper(Text.Trim(Text.From(_))), type text},
+		        {"Description", each Text.From(_), type nullable text},
+		        {"Quantity", each Int64.From(_), Int64.Type},
+		        {"InvoiceDate", each DateTime.From(_), type datetime},
+		        {"Price", each Number.From(_), type number},
+		        {"Customer ID", each Int64.From(_), Int64.Type},
+		        {"Country", each Text.From(_), type text}}),
+		    Renamed = Table.RenameColumns(Typed, {{"Customer ID", "CustomerID"}}),
+		
+		    NonMerchCodes = [
+		        POST = "Postage and carriage", DOT = "Postage and carriage",
+		        C2 = "Postage and carriage", C3 = "Postage and carriage",
+		        #"23444" = "Postage and carriage",
+		        M = "Manual adjustment", ADJUST = "Manual adjustment", ADJUST2 = "Manual adjustment",
+		        D = "Discount", S = "Samples", #"BANK CHARGES" = "Bank charges",
+		        AMAZONFEE = "Marketplace fee", CRUK = "Charity commission",
+		        B = "Bad debt adjustment", #"23702" = "Service (image licence)",
+		        GIFT = "Gift voucher"],
+		    IsDigits = (t as nullable text) as logical =>
+		        t <> null and t <> "" and Text.Select(t, {"0".."9"}) = t,
+		    Excluded = "Excluded / anomalous",
+		
+		    // One rule list, evaluated top to bottom; the first match wins.
+		    Classify = (r as record) as record =>
+		        let
+		            inv = r[Invoice] ?? "",
+		            code = r[StockCode] ?? "",
+		            desc = r[Description],
+		            qty = r[Quantity] ?? 0,
+		            price = r[Price] ?? 0,
+		            isC = Text.StartsWith(inv, "C"),
+		            isA = Text.StartsWith(inv, "A"),
+		            invBody = if isC or isA then Text.Middle(inv, 1) else inv,
+		            validInvoice = Text.Length(invBody) = 6 and IsDigits(invBody),
+		            isTest = Text.StartsWith(code, "TEST") and IsDigits(Text.Middle(code, 4)),
+		            parts = Text.Split(code, "_"),
+		            isVoucherCode = List.Count(parts) = 3 and parts{0} = "GIFT"
+		                and Text.Length(parts{1}) = 4 and IsDigits(parts{1}) and IsDigits(parts{2}),
+		            isVoucher = isVoucherCode
+		                or (desc <> null and Text.Contains(desc, "gift voucher", Comparer.OrdinalIgnoreCase)),
+		            nonMerch = if isA then "Bad debt adjustment"
+		                else if isVoucher then "Gift voucher"
+		                else Record.FieldOrDefault(NonMerchCodes, code, null),
+		            result =
+		                if not validInvoice then {Excluded, "Invalid invoice number format"}
+		                else if r[InvoiceDate] = null then {Excluded, "Invalid or missing invoice date"}
+		                else if isTest then {Excluded, "Test product"}
+		                else if nonMerch <> null then {"Non-merchandise", nonMerch}
+		                else if isC and qty >= 0 then {Excluded, "Cancellation invoice with non-negative quantity"}
+		                else if isC and price <= 0 then {Excluded, "Cancellation invoice with zero or negative price"}
+		                else if isC then {"Merchandise cancellation", ""}
+		                else if qty < 0 then {Excluded, "Negative quantity outside a cancellation invoice (stock adjustment)"}
+		                else if qty = 0 then {Excluded, "Zero quantity"}
+		                else if price = 0 then {Excluded, "Zero price (stock adjustment or free item)"}
+		                else if price < 0 then {Excluded, "Negative price"}
+		                else if desc = null or Text.Trim(desc) = "" then {Excluded, "Missing description"}
+		                else {"Merchandise sale", ""}
+		        in
+		            [LineClass = result{0}, ClassReason = result{1}],
+		    WithClass = Table.AddColumn(Renamed, "Class", each Classify(_),
+		        type [LineClass = text, ClassReason = text]),
+		    Expanded = Table.ExpandRecordColumn(WithClass, "Class", {"LineClass", "ClassReason"}),
+		    WithDay = Table.AddColumn(Expanded, "InvoiceDay", each Date.From([InvoiceDate]), type date)
+		in
+		    WithDay
+	lineageTag: 9b9fd2ce-da34-4a54-ae24-95ff951a4e73
+	queryGroup: 'Data preparation'
+
+	annotation PBI_ResultType = Table
+

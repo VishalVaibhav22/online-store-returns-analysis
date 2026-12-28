@@ -1,0 +1,6 @@
+# Python 3.11+ (developed and tested with Python 3.13 on Windows 11)
+pandas==3.1.2
+numpy==2.5.5
+openpyxl==3.1.5      # reads the source workbook
+pyarrow==27.0.0      # Parquet caches in data/processed
+xlsxwriter==3.3.7    # writes excel/Returns_Spike_Tracker.xlsx

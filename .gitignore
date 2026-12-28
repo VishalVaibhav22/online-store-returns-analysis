@@ -1,0 +1,40 @@
+# Power BI local state and data cache
+**/.pbi/localSettings.json
+**/.pbi/cache.abf
+
+# Source dataset (download from UCI; see README)
+/online_retail_II.xlsx
+/*.xlsx
+
+# Generated pipeline outputs (rebuilt by src/run_pipeline.py and src/run_sql.py)
+data/
+sql/output/
+*.parquet
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+
+# Office temporary and lock files
+~$*
+*.tmp
+
+# Environment and credentials
+.env
+.env.*
+*.pem
+*.key
+.pgpass
+
+# Editors and OS metadata
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,87 @@
+{
+  "version": "1.1.0",
+  "diagrams": [
+    {
+      "ordinal": 0,
+      "scrollPosition": {
+        "x": 0,
+        "y": 0
+      },
+      "nodes": [
+        {
+          "location": {
+            "x": 0,
+            "y": 260
+          },
+          "nodeIndex": "Products",
+          "nodeLineageTag": "f5c4f201-fe6c-52c0-bccf-8e1365bf968d",
+          "size": {
+            "height": 300,
+            "width": 280
+          },
+          "zIndex": 0
+        },
+        {
+          "location": {
+            "x": 340,
+            "y": 260
+          },
+          "nodeIndex": "Transactions",
+          "nodeLineageTag": "28ffb6ab-46bf-5464-a1f6-f01e6bb7c90b",
+          "size": {
+            "height": 300,
+            "width": 280
+          },
+          "zIndex": 1
+        },
+        {
+          "location": {
+            "x": 680,
+            "y": 120
+          },
+          "nodeIndex": "Date",
+          "nodeLineageTag": "a2a2229f-203f-5307-a2ba-3a06421fa751",
+          "size": {
+            "height": 260,
+            "width": 280
+          },
+          "zIndex": 2
+        },
+        {
+          "location": {
+            "x": 1020,
+            "y": 120
+          },
+          "nodeIndex": "Daily Spikes",
+          "nodeLineageTag": "4ccb4936-53c3-5e68-a635-8c636ad96a85",
+          "size": {
+            "height": 420,
+            "width": 280
+          },
+          "zIndex": 3
+        },
+        {
+          "location": {
+            "x": 340,
+            "y": 620
+          },
+          "nodeIndex": "Metrics",
+          "nodeLineageTag": "2e3a6128-a48e-5f28-9fbb-f59f1a8768a5",
+          "size": {
+            "height": 140,
+            "width": 280
+          },
+          "zIndex": 4
+        }
+      ],
+      "name": "All tables",
+      "zoomValue": 100,
+      "pinKeyFieldsToTop": false,
+      "showExtraHeaderInfo": false,
+      "hideKeyFieldsWhenCollapsed": false,
+      "tablesLocked": false
+    }
+  ],
+  "selectedDiagram": "All tables",
+  "defaultDiagram": "All tables"
+}

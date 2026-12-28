@@ -1,0 +1,139 @@
+/// One row per merchandise stock code. The all-period columns (sales lines, cancellation
+/// lines, excess, share, rank) are fixed for Dec 2009 - Dec 2011 and match the Excel and SQL
+/// product summaries; slicers do not change them.
+table Products
+	lineageTag: f5c4f201-fe6c-52c0-bccf-8e1365bf968d
+
+	column StockCode
+		dataType: string
+		isKey
+		lineageTag: 6490c03c-669c-4254-a171-13fb76a1584e
+		summarizeBy: none
+		sourceColumn: StockCode
+
+	/// Most frequent description on sales lines for the stock code.
+	column Description
+		dataType: string
+		lineageTag: 91f14eaa-32cb-4170-80c5-52337838b6f3
+		summarizeBy: none
+		sourceColumn: Description
+
+	/// Description, with the stock code appended when two codes share a description.
+	column Product
+		dataType: string
+		lineageTag: 4ff570ba-69b8-40cd-b1d8-674f406ff3db
+		summarizeBy: none
+		sourceColumn: Product
+
+	/// Product followed by its all-period share of cancellation lines, for the top-10 chart.
+	column 'Chart Label'
+		dataType: string
+		lineageTag: a69ecf36-a2ff-47a2-86d0-96844c9016b9
+		summarizeBy: none
+		sourceColumn: Chart Label
+
+	column 'All-Period Sales Lines'
+		dataType: int64
+		formatString: #,0
+		lineageTag: 1e1a4814-159f-48f6-87b7-4b34a134d55a
+		summarizeBy: none
+		sourceColumn: All-Period Sales Lines
+
+	column 'All-Period Cancellation Lines'
+		dataType: int64
+		formatString: #,0
+		lineageTag: 6191f3f7-6dbe-4731-85db-9ac1706acd4a
+		summarizeBy: none
+		sourceColumn: All-Period Cancellation Lines
+
+	/// Cancellation lines minus sales lines x overall cancellation-to-sales line ratio.
+	column 'All-Period Excess Cancellation Lines'
+		dataType: double
+		formatString: #,0.0
+		lineageTag: 6a0ae42c-93fc-4046-8a90-50ecb34ebfe6
+		summarizeBy: none
+		sourceColumn: All-Period Excess Cancellation Lines
+
+	/// Share of all merchandise cancellation lines.
+	column 'All-Period Cancellation Share'
+		dataType: double
+		formatString: 0.00%
+		lineageTag: 46d850ef-9ff2-437d-bf69-c34a4642b7ac
+		summarizeBy: none
+		sourceColumn: All-Period Cancellation Share
+
+	/// Rank by excess cancellation lines among products with at least 100 sales lines; blank otherwise.
+	column 'Excess Rank'
+		dataType: int64
+		formatString: 0
+		lineageTag: 1d0f4da0-5aa6-40cb-af76-351125004e57
+		summarizeBy: none
+		sourceColumn: Excess Rank
+
+	partition Products = m
+		mode: import
+		source =
+				let
+				    // merchandise lines only; buffered because it is used three times below
+				    Merch = Table.Buffer(Table.SelectColumns(
+				        Table.SelectRows(RetailLines, each [LineClass] = "Merchandise sale"
+				            or [LineClass] = "Merchandise cancellation"),
+				        {"StockCode", "Description", "LineClass"})),
+				
+				    // canonical description: most frequent on sales lines (cancellation lines
+				    // only for codes never sold); ties broken alphabetically
+				    DescRows = Table.SelectRows(Merch, each [Description] <> null),
+				    DescTrimmed = Table.TransformColumns(DescRows, {{"Description", Text.Trim, type text}}),
+				    DescPrio = Table.AddColumn(DescTrimmed, "Prio",
+				        each if [LineClass] = "Merchandise sale" then 0 else 1, Int64.Type),
+				    DescCounts = Table.Group(DescPrio, {"StockCode", "Prio", "Description"},
+				        {{"n", Table.RowCount, Int64.Type}}),
+				    DescSorted = Table.Buffer(Table.Sort(DescCounts, {{"StockCode", Order.Ascending},
+				        {"Prio", Order.Ascending}, {"n", Order.Descending}, {"Description", Order.Ascending}})),
+				    Canonical = Table.SelectColumns(Table.Distinct(DescSorted, {"StockCode"}),
+				        {"StockCode", "Description"}),
+				
+				    // all-period counts and the excess-cancellation benchmark
+				    Counts = Table.Group(Merch, {"StockCode"}, {
+				        {"All-Period Sales Lines",
+				            each List.Count(List.Select([LineClass], each _ = "Merchandise sale")), Int64.Type},
+				        {"All-Period Cancellation Lines",
+				            each List.Count(List.Select([LineClass], each _ = "Merchandise cancellation")), Int64.Type}}),
+				    TotalSales = List.Sum(Counts[#"All-Period Sales Lines"]),
+				    TotalCancellations = List.Sum(Counts[#"All-Period Cancellation Lines"]),
+				    OverallRatio = TotalCancellations / TotalSales,
+				    WithExcess = Table.AddColumn(Counts, "All-Period Excess Cancellation Lines",
+				        each [#"All-Period Cancellation Lines"] - [#"All-Period Sales Lines"] * OverallRatio, type number),
+				    WithShare = Table.AddColumn(WithExcess, "All-Period Cancellation Share",
+				        each [#"All-Period Cancellation Lines"] / TotalCancellations, type number),
+				
+				    // rank products with >= 100 sales lines (excess desc, cancellations desc, code asc)
+				    Eligible = Table.SelectRows(WithShare, each [#"All-Period Sales Lines"] >= 100),
+				    EligibleSorted = Table.Buffer(Table.Sort(Eligible, {
+				        {"All-Period Excess Cancellation Lines", Order.Descending},
+				        {"All-Period Cancellation Lines", Order.Descending}, {"StockCode", Order.Ascending}})),
+				    Ranked = Table.AddIndexColumn(Table.SelectColumns(EligibleSorted, {"StockCode"}),
+				        "Excess Rank", 1, 1, Int64.Type),
+				    JoinRank = Table.NestedJoin(WithShare, {"StockCode"}, Ranked, {"StockCode"}, "R", JoinKind.LeftOuter),
+				    WithRank = Table.ExpandTableColumn(JoinRank, "R", {"Excess Rank"}),
+				    JoinDesc = Table.NestedJoin(WithRank, {"StockCode"}, Canonical, {"StockCode"}, "D", JoinKind.LeftOuter),
+				    WithDesc = Table.ExpandTableColumn(JoinDesc, "D", {"Description"}),
+				    FilledDesc = Table.ReplaceValue(WithDesc, null, "(no description)", Replacer.ReplaceValue, {"Description"}),
+				
+				    // product label must be unique: append the code to shared descriptions
+				    DescFrequency = Table.Group(FilledDesc, {"Description"}, {{"k", Table.RowCount, Int64.Type}}),
+				    JoinFreq = Table.NestedJoin(FilledDesc, {"Description"}, DescFrequency, {"Description"}, "F", JoinKind.LeftOuter),
+				    WithFreq = Table.ExpandTableColumn(JoinFreq, "F", {"k"}),
+				    WithLabel = Table.AddColumn(WithFreq, "Product",
+				        each if [k] > 1 then [Description] & " (" & [StockCode] & ")" else [Description], type text),
+				    WithChartLabel = Table.AddColumn(WithLabel, "Chart Label",
+				        each [Product] & "  ·  " & Number.ToText([#"All-Period Cancellation Share"] * 100, "0.0", "en-GB") & "%",
+				        type text),
+				    Result = Table.SelectColumns(WithChartLabel, {"StockCode", "Description", "Product", "Chart Label",
+				        "All-Period Sales Lines", "All-Period Cancellation Lines",
+				        "All-Period Excess Cancellation Lines", "All-Period Cancellation Share", "Excess Rank"})
+				in
+				    Result
+
+	annotation PBI_ResultType = Table
+

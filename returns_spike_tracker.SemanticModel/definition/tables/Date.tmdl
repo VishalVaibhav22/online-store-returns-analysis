@@ -1,0 +1,66 @@
+/// Calendar covering every day from the first to the last transaction (1 Dec 2009 - 9 Dec 2011).
+table Date
+	lineageTag: a2a2229f-203f-5307-a2ba-3a06421fa751
+	dataCategory: Time
+
+	column Date
+		dataType: dateTime
+		isKey
+		formatString: dd mmm yyyy
+		lineageTag: 102cb349-3603-4a72-b0d7-5e538a1e3bc9
+		summarizeBy: none
+		sourceColumn: [Date]
+
+	column Year
+		dataType: int64
+		formatString: 0
+		lineageTag: d2cc83ba-9437-4c4e-9044-add96f62ddfd
+		summarizeBy: none
+		sourceColumn: [Year]
+
+	column 'Month Start'
+		dataType: dateTime
+		formatString: mmm yyyy
+		lineageTag: 8cb53ee5-afe6-493b-b1a4-4ac052e498b3
+		summarizeBy: none
+		sourceColumn: [Month Start]
+
+	column Month
+		dataType: string
+		lineageTag: 4cb7d254-f9ce-4730-a58d-af9d02ff3ae9
+		summarizeBy: none
+		sourceColumn: [Month]
+		sortByColumn: 'Month Start'
+
+	column Weekday
+		dataType: string
+		lineageTag: 28c571a2-152d-4e5d-8235-b8d33a906334
+		summarizeBy: none
+		sourceColumn: [Weekday]
+		sortByColumn: 'Weekday Number'
+
+	column 'Weekday Number'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 546050c7-3a4d-4199-b00b-3df3a7a4cf46
+		summarizeBy: none
+		sourceColumn: [Weekday Number]
+
+	partition Date = calculated
+		mode: import
+		source =
+				VAR _First = MIN ( Transactions[InvoiceDay] )
+				VAR _Last = MAX ( Transactions[InvoiceDay] )
+				RETURN
+				    ADDCOLUMNS (
+				        CALENDAR ( _First, _Last ),
+				        "Year", YEAR ( [Date] ),
+				        "Month Start", DATE ( YEAR ( [Date] ), MONTH ( [Date] ), 1 ),
+				        "Month", FORMAT ( [Date], "mmm yyyy" ),
+				        "Weekday", FORMAT ( [Date], "ddd" ),
+				        "Weekday Number", WEEKDAY ( [Date], 2 )
+				    )
+
+	annotation PBI_ResultType = Table
+

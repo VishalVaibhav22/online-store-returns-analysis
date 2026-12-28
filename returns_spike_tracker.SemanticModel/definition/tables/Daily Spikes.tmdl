@@ -1,0 +1,191 @@
+/// Company-wide daily cancellation activity with the rolling baseline and spike flag.
+/// Fixed at refresh: slicers on country or product do not change it (date slicers filter it).
+///   Day Ratio  = cancellation lines / sales lines (blank when there were no sales lines)
+///   Baseline   = mean of non-blank Day Ratios over the preceding 28 calendar days (d-28 ... d-1)
+///   Baseline SD= sample standard deviation of the same ratios
+///   Threshold  = Baseline + 2 x Baseline SD; Baseline and Threshold need >= 20 ratios in the window
+///   Is Spike   = Day Ratio > Threshold and Day Cancellation Lines >= 10
+/// Same method as src/detect_spikes.py and sql/03_daily_spikes.sql.
+table 'Daily Spikes'
+	lineageTag: 4ccb4936-53c3-5e68-a635-8c636ad96a85
+
+	column Date
+		dataType: dateTime
+		formatString: dd mmm yyyy
+		lineageTag: 727e51f8-86e9-4c8b-8f04-3ed2dd142a23
+		summarizeBy: none
+		sourceColumn: [Date]
+
+	column 'Day Sales Lines'
+		dataType: int64
+		formatString: #,0
+		lineageTag: 55db0aa8-1cd9-4f08-ab5e-7f5f8d65da69
+		summarizeBy: none
+		sourceColumn: [Day Sales Lines]
+
+	column 'Day Cancellation Lines'
+		dataType: int64
+		formatString: #,0
+		lineageTag: a18c07c3-bef4-4c11-ad9a-2ee022aa8907
+		summarizeBy: none
+		sourceColumn: [Day Cancellation Lines]
+
+	column 'Day Cancellation Invoices'
+		dataType: int64
+		formatString: #,0
+		lineageTag: 6a9e37b9-011d-4331-a19e-b0216ba0699e
+		summarizeBy: none
+		sourceColumn: [Day Cancellation Invoices]
+
+	column 'Day Cancellation Value'
+		dataType: double
+		formatString: £#,0
+		lineageTag: b7028186-2cf9-4ece-9387-47015eef67fe
+		summarizeBy: none
+		sourceColumn: [Day Cancellation Value]
+
+	column 'Day Ratio'
+		dataType: double
+		formatString: 0.00%
+		lineageTag: 8fe1b3ab-6b9f-452f-aaa1-cb757d5e54f9
+		summarizeBy: none
+		sourceColumn: [Day Ratio]
+
+	column 'Baseline Observations'
+		dataType: int64
+		formatString: 0
+		lineageTag: 5aff1085-2e9d-42f2-93ad-72cfbfc498a4
+		summarizeBy: none
+		sourceColumn: [Baseline Observations]
+
+	column Baseline
+		dataType: double
+		formatString: 0.00%
+		lineageTag: 7590b989-b1be-4a45-8cc9-3076f84adc39
+		summarizeBy: none
+		sourceColumn: [Baseline]
+
+	column 'Baseline SD'
+		dataType: double
+		formatString: 0.00%
+		lineageTag: 58281da2-c33d-4489-a2c2-1503ab8bc837
+		summarizeBy: none
+		sourceColumn: [Baseline SD]
+
+	column Threshold
+		dataType: double
+		formatString: 0.00%
+		lineageTag: cbf8e2da-2ba4-4ecf-9800-a1e9ce985a2a
+		summarizeBy: none
+		sourceColumn: [Threshold]
+
+	column 'Is Spike'
+		dataType: boolean
+		lineageTag: 54599fdf-5726-4f99-a65e-33b805fdb0ca
+		summarizeBy: none
+		sourceColumn: [Is Spike]
+
+	/// Cancellation lines above what the baseline ratio would predict for that day's sales lines.
+	column 'Excess Lines vs Baseline'
+		dataType: double
+		formatString: #,0.0
+		lineageTag: 9b8c2639-c9c4-41f8-8e84-18fe69a9361a
+		summarizeBy: none
+		sourceColumn: [Excess Lines vs Baseline]
+
+	column 'Z Score'
+		dataType: double
+		formatString: 0.00
+		lineageTag: 05b22664-65a7-4cbd-bf1c-0d2778aaf760
+		summarizeBy: none
+		sourceColumn: [Z Score]
+
+	/// 1 = most significant spike (largest excess lines vs baseline; z-score breaks ties).
+	column 'Spike Rank'
+		dataType: int64
+		formatString: 0
+		lineageTag: 77347398-5c93-494a-8b59-8d104d55c720
+		summarizeBy: none
+		sourceColumn: [Spike Rank]
+
+	partition 'Daily Spikes' = calculated
+		mode: import
+		source =
+				VAR _Merch = { "Merchandise sale", "Merchandise cancellation" }
+				VAR _First = CALCULATE ( MIN ( Transactions[InvoiceDay] ), Transactions[LineClass] IN _Merch )
+				VAR _Last = CALCULATE ( MAX ( Transactions[InvoiceDay] ), Transactions[LineClass] IN _Merch )
+				-- 1. daily counts for every calendar day (no-trading days get zeros)
+				VAR _Days =
+				    ADDCOLUMNS (
+				        CALENDAR ( _First, _Last ),
+				        "@Sales", VAR d = [Date] RETURN
+				            CALCULATE ( COUNTROWS ( Transactions ),
+				                Transactions[LineClass] = "Merchandise sale", Transactions[InvoiceDay] = d ) + 0,
+				        "@Cancels", VAR d = [Date] RETURN
+				            CALCULATE ( COUNTROWS ( Transactions ),
+				                Transactions[LineClass] = "Merchandise cancellation", Transactions[InvoiceDay] = d ) + 0,
+				        "@CancelInvoices", VAR d = [Date] RETURN
+				            CALCULATE ( DISTINCTCOUNT ( Transactions[Invoice] ),
+				                Transactions[LineClass] = "Merchandise cancellation", Transactions[InvoiceDay] = d ) + 0,
+				        "@CancelValue", VAR d = [Date] RETURN
+				            CALCULATE ( SUMX ( Transactions, - Transactions[Quantity] * Transactions[Price] ),
+				                Transactions[LineClass] = "Merchandise cancellation", Transactions[InvoiceDay] = d ) + 0
+				    )
+				-- 2. same-day ratio, blank (not zero) when there were no sales lines
+				VAR _Ratio =
+				    ADDCOLUMNS ( _Days, "@Ratio", IF ( [@Sales] > 0, DIVIDE ( [@Cancels], [@Sales] ) ) )
+				-- 3. preceding 28 calendar days, ignoring blank ratios; needs >= 20 observations
+				VAR _Rolling =
+				    ADDCOLUMNS (
+				        _Ratio,
+				        "@Obs", VAR d = [Date] RETURN
+				            COUNTROWS ( FILTER ( _Ratio, [Date] >= d - 28 && [Date] <= d - 1 && NOT ISBLANK ( [@Ratio] ) ) ) + 0,
+				        "@Mean", VAR d = [Date]
+				            VAR w = FILTER ( _Ratio, [Date] >= d - 28 && [Date] <= d - 1 && NOT ISBLANK ( [@Ratio] ) )
+				            RETURN IF ( COUNTROWS ( w ) >= 20, AVERAGEX ( w, [@Ratio] ) ),
+				        "@SD", VAR d = [Date]
+				            VAR w = FILTER ( _Ratio, [Date] >= d - 28 && [Date] <= d - 1 && NOT ISBLANK ( [@Ratio] ) )
+				            RETURN IF ( COUNTROWS ( w ) >= 20, STDEVX.S ( w, [@Ratio] ) )
+				    )
+				-- 4. threshold, spike flag and size of the deviation
+				VAR _Flagged =
+				    ADDCOLUMNS (
+				        _Rolling,
+				        "@Threshold", IF ( NOT ISBLANK ( [@Mean] ), [@Mean] + 2 * [@SD] ),
+				        "@IsSpike", NOT ISBLANK ( [@Mean] ) && NOT ISBLANK ( [@Ratio] )
+				            && [@Ratio] > [@Mean] + 2 * [@SD] && [@Cancels] >= 10,
+				        "@Excess", IF ( NOT ISBLANK ( [@Mean] ), [@Cancels] - [@Mean] * [@Sales] ),
+				        "@Z", IF ( NOT ISBLANK ( [@Mean] ) && NOT ISBLANK ( [@Ratio] ) && [@SD] > 0,
+				            ( [@Ratio] - [@Mean] ) / [@SD] )
+				    )
+				-- 5. rank spike days: excess lines vs baseline, then z-score
+				VAR _Ranked =
+				    ADDCOLUMNS (
+				        _Flagged,
+				        "@Rank", IF ( [@IsSpike],
+				            VAR e = [@Excess]
+				            VAR z = [@Z]
+				            RETURN COUNTROWS ( FILTER ( _Flagged,
+				                [@IsSpike] && ( [@Excess] > e || ( [@Excess] = e && [@Z] > z ) ) ) ) + 1 )
+				    )
+				RETURN
+				    SELECTCOLUMNS (
+				        _Ranked,
+				        "Date", [Date],
+				        "Day Sales Lines", [@Sales],
+				        "Day Cancellation Lines", [@Cancels],
+				        "Day Cancellation Invoices", [@CancelInvoices],
+				        "Day Cancellation Value", [@CancelValue],
+				        "Day Ratio", [@Ratio],
+				        "Baseline Observations", [@Obs],
+				        "Baseline", [@Mean],
+				        "Baseline SD", [@SD],
+				        "Threshold", [@Threshold],
+				        "Is Spike", [@IsSpike],
+				        "Excess Lines vs Baseline", [@Excess],
+				        "Z Score", [@Z],
+				        "Spike Rank", [@Rank]
+				    )
+
+	annotation PBI_ResultType = Table
+
